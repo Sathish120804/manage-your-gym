@@ -75,13 +75,15 @@ const NAV_GROUPS: Array<{ title: string; items: NavItem[] }> = [
     items: [
       { to: '/notifications', label: 'Notifications & Birthdays', icon: Bell, permission: 'notifications:view' },
       { to: '/audit-logs', label: 'Audit Logs', icon: History, permission: 'audit:view' },
+      { to: '/dashboard/subscription', label: 'Subscription & Billing', icon: CreditCard },
+      { to: '/dashboard/platform-enquiries', label: 'SaaS Enquiries (Admin)', icon: UserPlus },
       { to: '/settings', label: 'Gym Settings', icon: Settings, permission: 'settings:view' },
     ],
   },
 ];
 
 export function AppShell() {
-  const { user, gym, hasPermission, logout } = useAuth();
+  const { user, gym, subscription, hasPermission, logout } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -367,6 +369,33 @@ export function AppShell() {
 
         {/* Main Workspace */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+          {subscription?.isTrial && !subscription.isPaidActive && (
+            <div className="mb-4 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-xs text-navy-900 flex flex-wrap items-center justify-between gap-2 no-print">
+              <span>
+                <strong>Welcome to Manage Your Gym!</strong> Your 14-day free trial is active.{' '}
+                <strong>{subscription.daysRemaining ?? 0} days remaining.</strong>
+              </span>
+              <Link to="/dashboard/subscription">
+                <button
+                  type="button"
+                  className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                >
+                  View Subscription Plans
+                </button>
+              </Link>
+            </div>
+          )}
+
+          {subscription && !subscription.hasActiveSubscription && !location.pathname.includes('subscription') && !location.pathname.includes('settings') && (
+            <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2 no-print">
+              <span>
+                <strong>Your free trial has ended.</strong> Choose a subscription plan to continue managing your gym.
+              </span>
+              <Link to="/dashboard/subscription" className="font-semibold text-brand-700 hover:underline">
+                Choose Subscription Plan →
+              </Link>
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

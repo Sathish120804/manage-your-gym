@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Plus, RotateCcw } from 'lucide-react';
+import dayjs from 'dayjs';
+import { Download, Plus, Printer, RotateCcw } from 'lucide-react';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardBody, CardHeader } from '@/components/ui/Card';
@@ -32,12 +33,15 @@ export function PaymentsPage() {
   const [page, setPage] = useState(1);
 
   const [collectOpen, setCollectOpen] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState(() => `pay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const [recentReceipt, setRecentReceipt] = useState<{ _id: string; paymentId: string; amount: number; memberName?: string } | null>(null);
   const [collectForm, setCollectForm] = useState({
     memberId: '',
     membershipId: '',
     amount: '',
     type: 'payment',
     paymentMethod: 'upi',
+    paymentDate: dayjs().format('YYYY-MM-DD'),
     transactionReference: '',
     notes: '',
   });
@@ -73,28 +77,54 @@ export function PaymentsPage() {
     enabled: collectOpen,
   });
 
+  const selectedMember = useMemo(
+    () => members.find((m: { _id: string }) => m._id === collectForm.memberId) || null,
+    [members, collectForm.memberId]
+  );
+
+  const selectedMembership = selectedMember?.currentMembershipId || null;
+  const outstandingBalance = Number(selectedMembership?.outstandingBalance ?? 0);
+  const currentPayNum = Number(collectForm.amount || 0);
+  const newBalance =
+    collectForm.type === 'payment'
+      ? Math.max(0, outstandingBalance - currentPayNum)
+      : outstandingBalance;
+
   const collectMutation = useMutation({
     mutationFn: async () =>
       api.post('/payments', {
         ...collectForm,
         amount: Number(collectForm.amount),
-        membershipId: collectForm.membershipId || undefined,
+        membershipId: collectForm.membershipId || selectedMembership?._id || undefined,
+        idempotencyKey,
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      const saved = res.data.data;
       toast({ type: 'success', title: 'Payment recorded successfully' });
       setCollectOpen(false);
+      setRecentReceipt({
+        _id: saved._id,
+        paymentId: saved.paymentId,
+        amount: saved.amount,
+        memberName: saved.memberId?.fullName || selectedMember?.fullName,
+      });
+      setIdempotencyKey(`pay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       setCollectForm({
         memberId: '',
         membershipId: '',
         amount: '',
         type: 'payment',
         paymentMethod: 'upi',
+        paymentDate: dayjs().format('YYYY-MM-DD'),
         transactionReference: '',
         notes: '',
       });
       qc.invalidateQueries({ queryKey: ['payments-summary'] });
       qc.invalidateQueries({ queryKey: ['payments-list'] });
       qc.invalidateQueries({ queryKey: ['payments-dues'] });
+      qc.invalidateQueries({ queryKey: ['dashboard-overview'] });
+      qc.invalidateQueries({ queryKey: ['members'] });
+      qc.invalidateQueries({ queryKey: ['members-mini-pay'] });
     },
     onError: (err) => toast({ type: 'error', title: 'Payment failed', description: getErrorMessage(err) }),
   });
@@ -322,12 +352,14 @@ export function PaymentsPage() {
                                 <Button
                                   size="sm"
                                   onClick={() => {
+                                    setIdempotencyKey(`pay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
                                     setCollectForm({
                                       memberId: m._id,
                                       membershipId: String(d._id),
                                       amount: String(d.outstandingBalance),
                                       type: 'payment',
                                       paymentMethod: 'upi',
+                                      paymentDate: dayjs().format('YYYY-MM-DD'),
                                       transactionReference: '',
                                       notes: `Balance clearance for ${snap?.name}`,
                                     });
@@ -352,34 +384,103 @@ export function PaymentsPage() {
       </Card>
 
       {/* Collect Payment Modal */}
-      <Dialog open={collectOpen} onClose={() => setCollectOpen(false)} title="Record Payment">
+      <Dialog
+        open={collectOpen}
+        onClose={() => setCollectOpen(false)}
+        title="Collect Member Payment"
+        description="Record Cash, UPI, Card, or Bank Transfer payments received from a gym member"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (currentPayNum <= 0) {
+              toast({ type: 'error', title: 'Invalid amount', description: 'Payment amount must be greater than zero.' });
+              return;
+            }
+            if (collectForm.type === 'payment' && selectedMembership && currentPayNum > outstandingBalance) {
+              toast({
+                type: 'error',
+                title: 'Exceeds balance',
+                description: 'Payment amount cannot exceed outstanding balance. Switch to Advance Payment if intentional.',
+              });
+              return;
+            }
             collectMutation.mutate();
           }}
           className="space-y-4"
         >
           <Select
-            label="Member"
+            label="Select Member"
             required
             value={collectForm.memberId}
-            onChange={(e) => setCollectForm({ ...collectForm, memberId: e.target.value, membershipId: '' })}
+            onChange={(e) => {
+              const m = members.find((x: { _id: string }) => x._id === e.target.value);
+              const due = m?.currentMembershipId?.outstandingBalance ?? 0;
+              setCollectForm({
+                ...collectForm,
+                memberId: e.target.value,
+                membershipId: m?.currentMembershipId?._id || '',
+                amount: due > 0 ? String(due) : '',
+                type: due > 0 ? 'payment' : 'advance',
+              });
+            }}
           >
             <option value="">Select member...</option>
-            {members.map((m: { _id: string; fullName: string; memberId: string }) => (
+            {members.map((m: { _id: string; fullName: string; memberId: string; currentMembershipId?: { outstandingBalance?: number } }) => (
               <option key={m._id} value={m._id}>
                 {m.fullName} ({m.memberId})
+                {m.currentMembershipId?.outstandingBalance
+                  ? ` — Due: ${formatCurrency(m.currentMembershipId.outstandingBalance, currency, symbol)}`
+                  : ''}
               </option>
             ))}
           </Select>
 
+          {selectedMember && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-900">
+                  {selectedMember.fullName} ({selectedMember.memberId})
+                </span>
+                <StatusBadge status={selectedMember.membershipStatus} />
+              </div>
+              {selectedMembership ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/80">
+                  <div>
+                    <span className="text-slate-500 block">Membership</span>
+                    <strong className="text-slate-800">{selectedMembership.planSnapshot?.name || 'Plan'}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Total Payable</span>
+                    <strong className="tabular-nums">{formatCurrency(selectedMembership.finalPrice, currency, symbol)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Previously Paid</span>
+                    <strong className="text-emerald-700 tabular-nums">{formatCurrency(selectedMembership.amountPaid, currency, symbol)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block">Outstanding</span>
+                    <strong className="text-rose-600 tabular-nums">{formatCurrency(outstandingBalance, currency, symbol)}</strong>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-amber-700">No active membership found. Recording as Advance Payment.</p>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <Input
-              label="Amount"
+              label="Current Payment Amount"
               type="number"
               min="1"
+              step="0.01"
               required
+              hint={
+                selectedMembership && collectForm.type === 'payment'
+                  ? `New Balance: ${formatCurrency(newBalance, currency, symbol)}`
+                  : undefined
+              }
               value={collectForm.amount}
               onChange={(e) => setCollectForm({ ...collectForm, amount: e.target.value })}
             />
@@ -388,12 +489,14 @@ export function PaymentsPage() {
               value={collectForm.type}
               onChange={(e) => setCollectForm({ ...collectForm, type: e.target.value })}
             >
-              <option value="payment">Membership Payment</option>
+              <option value="payment" disabled={Boolean(selectedMembership && outstandingBalance <= 0)}>
+                Membership Payment
+              </option>
               <option value="advance">Advance Payment</option>
             </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <Select
               label="Payment Method"
               value={collectForm.paymentMethod}
@@ -406,8 +509,15 @@ export function PaymentsPage() {
               <option value="other">Other</option>
             </Select>
             <Input
-              label="Transaction Ref (Optional)"
-              placeholder="UPI / UTR / Auth ID"
+              label="Payment Date"
+              type="date"
+              required
+              value={collectForm.paymentDate}
+              onChange={(e) => setCollectForm({ ...collectForm, paymentDate: e.target.value })}
+            />
+            <Input
+              label="Transaction Ref"
+              placeholder="UPI / UTR / Ref"
               value={collectForm.transactionReference}
               onChange={(e) => setCollectForm({ ...collectForm, transactionReference: e.target.value })}
             />
@@ -415,6 +525,7 @@ export function PaymentsPage() {
 
           <Input
             label="Notes"
+            placeholder="Optional payment remarks"
             value={collectForm.notes}
             onChange={(e) => setCollectForm({ ...collectForm, notes: e.target.value })}
           />
@@ -423,11 +534,42 @@ export function PaymentsPage() {
             <Button type="button" variant="outline" onClick={() => setCollectOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" loading={collectMutation.isPending}>
-              Record Payment
+            <Button type="submit" loading={collectMutation.isPending} disabled={collectMutation.isPending}>
+              Collect Payment
             </Button>
           </div>
         </form>
+      </Dialog>
+
+      {/* Receipt Confirmation Modal */}
+      <Dialog
+        open={Boolean(recentReceipt)}
+        onClose={() => setRecentReceipt(null)}
+        title="Payment Recorded"
+        maxWidth="max-w-sm"
+      >
+        {recentReceipt && (
+          <div className="space-y-4 text-center">
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4">
+              <p className="text-xs text-emerald-700 font-medium">Receipt #{recentReceipt.paymentId}</p>
+              <p className="text-2xl font-bold text-emerald-800 mt-1 tabular-nums">
+                {formatCurrency(recentReceipt.amount, currency, symbol)}
+              </p>
+              {recentReceipt.memberName && (
+                <p className="text-xs text-emerald-700 mt-1">Received from {recentReceipt.memberName}</p>
+              )}
+            </div>
+            <div className="flex justify-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => window.open(`/api/payments/${recentReceipt._id}/receipt`, '_blank')}
+              >
+                <Printer className="h-4 w-4" /> Download / Print PDF Receipt
+              </Button>
+              <Button onClick={() => setRecentReceipt(null)}>Done</Button>
+            </div>
+          </div>
+        )}
       </Dialog>
 
       {/* Refund Modal */}

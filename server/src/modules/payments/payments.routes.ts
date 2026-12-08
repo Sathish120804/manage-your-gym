@@ -163,6 +163,7 @@ const recordPaymentSchema = z.object({
   dueDate: z.string().optional(),
   transactionReference: z.string().max(100).optional(),
   notes: z.string().max(400).optional(),
+  idempotencyKey: z.string().max(100).optional(),
 });
 
 router.post(
@@ -172,6 +173,18 @@ router.post(
   asyncHandler(async (req: Request, res: Response) => {
     const body = req.body as z.infer<typeof recordPaymentSchema>;
     const gymId = req.auth!.gymId;
+
+    // Idempotency check to prevent duplicate submissions on repeated clicks/retries
+    const idempKey = body.idempotencyKey?.trim();
+    if (idempKey) {
+      const existing = await Payment.findOne({ gymId, idempotencyKey: idempKey }).populate(
+        'memberId',
+        'memberId fullName mobile'
+      );
+      if (existing) {
+        return sendSuccess(res, existing, 'Payment already recorded (idempotent)', 200);
+      }
+    }
 
     const member = await Member.findOne({ _id: body.memberId, gymId });
     if (!member) throw new AppError('Member not found', 404, 'MEMBER_NOT_FOUND');
@@ -202,7 +215,21 @@ router.post(
 
       let status: 'paid' | 'partially_paid' = 'paid';
       if (membership && body.type === 'payment') {
-        if (body.amount > membership.outstandingBalance && membership.outstandingBalance > 0) {
+        if (membership.status === 'cancelled' || membership.status === 'upgraded') {
+          throw new AppError(
+            `Cannot collect payment on a ${membership.status} membership`,
+            400,
+            'INVALID_MEMBERSHIP_STATUS'
+          );
+        }
+        if (membership.outstandingBalance <= 0) {
+          throw new AppError(
+            'This membership has no outstanding balance. Record excess as Advance if needed.',
+            400,
+            'NO_OUTSTANDING_BALANCE'
+          );
+        }
+        if (body.amount > membership.outstandingBalance) {
           throw new AppError(
             `Payment amount (${body.amount}) exceeds outstanding balance (${membership.outstandingBalance}). Record excess as Advance.`,
             400,
@@ -237,6 +264,7 @@ router.post(
             paymentDate: body.paymentDate ? new Date(body.paymentDate) : new Date(),
             dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
             transactionReference: txRef || undefined,
+            idempotencyKey: idempKey || undefined,
             status,
             notes: body.notes,
             recordedBy: req.auth!.userId,

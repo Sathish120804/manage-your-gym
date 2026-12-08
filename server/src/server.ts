@@ -1,12 +1,13 @@
 import { createApp } from './app';
 import { connectDB } from './config/db';
 import { env } from './config/env';
-import { ensurePermissionsSeeded } from './services/bootstrap.service';
+import { ensurePermissionsSeeded, ensureSubscriptionPlansSeeded } from './services/bootstrap.service';
 import { startScheduledJobs } from './services/scheduler.service';
 
 async function bootstrap() {
   await connectDB();
   await ensurePermissionsSeeded();
+  await ensureSubscriptionPlansSeeded();
   startScheduledJobs();
 
   const app = createApp();

@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
 import { swaggerSpec } from './config/swagger';
+import { authenticate, requireActiveSubscription } from './middleware/auth.middleware';
 import { errorHandler, notFoundHandler } from './middleware/error.middleware';
 import { sanitizeInput } from './middleware/sanitize.middleware';
 import attendanceRoutes from './modules/attendance/attendance.routes';
@@ -21,9 +22,11 @@ import membershipsRoutes from './modules/memberships/memberships.routes';
 import notificationsRoutes from './modules/notifications/notifications.routes';
 import paymentsRoutes from './modules/payments/payments.routes';
 import plansRoutes from './modules/plans/plans.routes';
+import platformEnquiriesRoutes from './modules/platform-enquiries/platformEnquiries.routes';
 import reportsRoutes from './modules/reports/reports.routes';
 import settingsRoutes from './modules/settings/settings.routes';
 import staffRoutes from './modules/staff/staff.routes';
+import subscriptionsRoutes from './modules/subscriptions/subscriptions.routes';
 import trainersRoutes from './modules/trainers/trainers.routes';
 
 export function createApp() {
@@ -72,22 +75,26 @@ export function createApp() {
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
   app.use('/api/auth', authRoutes);
-  app.use('/api/dashboard', dashboardRoutes);
-  app.use('/api/members', membersRoutes);
-  app.use('/api/plans', plansRoutes);
-  app.use('/api/memberships', membershipsRoutes);
-  app.use('/api/attendance', attendanceRoutes);
-  app.use('/api/payments', paymentsRoutes);
-  app.use('/api/expenses', expensesRoutes);
-  app.use('/api/enquiries', enquiriesRoutes);
-  app.use('/api/notifications', notificationsRoutes);
-  app.use('/api/staff', staffRoutes);
-  app.use('/api/trainers', trainersRoutes);
-  app.use('/api/fitness', fitnessRoutes);
-  app.use('/api/reports', reportsRoutes);
+  app.use('/api/subscriptions', subscriptionsRoutes);
+  app.use('/api/platform-enquiries', platformEnquiriesRoutes);
   app.use('/api/settings', settingsRoutes);
   app.use('/api/branches', settingsRoutes);
-  app.use('/api/audit-logs', auditRoutes);
+
+  // Business modules require an active non-expired SaaS subscription
+  app.use('/api/dashboard', authenticate, requireActiveSubscription, dashboardRoutes);
+  app.use('/api/members', authenticate, requireActiveSubscription, membersRoutes);
+  app.use('/api/plans', authenticate, requireActiveSubscription, plansRoutes);
+  app.use('/api/memberships', authenticate, requireActiveSubscription, membershipsRoutes);
+  app.use('/api/attendance', authenticate, requireActiveSubscription, attendanceRoutes);
+  app.use('/api/payments', authenticate, requireActiveSubscription, paymentsRoutes);
+  app.use('/api/expenses', authenticate, requireActiveSubscription, expensesRoutes);
+  app.use('/api/enquiries', authenticate, requireActiveSubscription, enquiriesRoutes);
+  app.use('/api/notifications', authenticate, requireActiveSubscription, notificationsRoutes);
+  app.use('/api/staff', authenticate, requireActiveSubscription, staffRoutes);
+  app.use('/api/trainers', authenticate, requireActiveSubscription, trainersRoutes);
+  app.use('/api/fitness', authenticate, requireActiveSubscription, fitnessRoutes);
+  app.use('/api/reports', authenticate, requireActiveSubscription, reportsRoutes);
+  app.use('/api/audit-logs', authenticate, requireActiveSubscription, auditRoutes);
   app.use('/api/files', filesRoutes);
 
   app.use(notFoundHandler);

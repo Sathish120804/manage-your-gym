@@ -4,6 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app';
 import { Gym } from '../models/Gym';
+import { GymSubscription } from '../models/GymSubscription';
 import { Member } from '../models/Member';
 import { Notification } from '../models/Notification';
 import { runDailyAutomationForGym } from '../services/scheduler.service';
@@ -30,18 +31,74 @@ describe('Manage Your Gym — Multi-Tenant API Integration Suite', () => {
     await mongod.stop();
   });
 
-  it('registers two independent gyms with default roles & plans', async () => {
+  it('initializes 14-day free trial on registration, handles trial expiry, and activates paid subscription', async () => {
+    const publicPlans = await request(app).get('/api/subscriptions/plans');
+    expect(publicPlans.status).toBe(200);
+    expect(publicPlans.body.data.plans).toHaveLength(3);
+    expect(publicPlans.body.data.plans.map((p: { price: number }) => p.price)).toEqual([
+      1000, 5000, 10000,
+    ]);
+
     const resA = await request(app).post('/api/auth/register').send({
       gymName: 'Alpha Barbell Club',
       ownerName: 'Arjun',
       email: 'arjun@alpha.test',
       password: 'Password@123',
       city: 'Bengaluru',
+      country: 'India',
     });
     expect(resA.status).toBe(201);
     expect(resA.body.success).toBe(true);
+    expect(resA.body.data.subscription.isTrial).toBe(true);
+    expect(resA.body.data.subscription.daysRemaining).toBe(14);
     gymAToken = resA.body.data.accessToken;
     gymAId = resA.body.data.gym._id;
+
+    // During 14-day free trial, dashboard access is allowed
+    const trialDash = await request(app)
+      .get('/api/dashboard/overview')
+      .set('Authorization', `Bearer ${gymAToken}`);
+    expect(trialDash.status).toBe(200);
+
+    // Repeated free trial for the same gym is rejected
+    const repeatTrial = await request(app)
+      .post('/api/subscriptions/start-trial')
+      .set('Authorization', `Bearer ${gymAToken}`);
+    expect(repeatTrial.status).toBe(409);
+
+    // Simulate trial expiry on backend
+    await GymSubscription.updateMany(
+      { gymId: gymAId, status: 'trial' },
+      { $set: { trialEndDate: new Date(Date.now() - 3600_000), endDate: new Date(Date.now() - 3600_000) } }
+    );
+
+    const expiredDash = await request(app)
+      .get('/api/dashboard/overview')
+      .set('Authorization', `Bearer ${gymAToken}`);
+    expect(expiredDash.status).toBe(402);
+
+    // Billing remains accessible when expired
+    const subStatus = await request(app)
+      .get('/api/subscriptions/current')
+      .set('Authorization', `Bearer ${gymAToken}`);
+    expect(subStatus.status).toBe(200);
+    expect(subStatus.body.data.hasActiveSubscription).toBe(false);
+    expect(subStatus.body.data.isExpired).toBe(true);
+
+    // Activate paid subscription for Gym A
+    const monthlyPlanId = publicPlans.body.data.plans[0]._id;
+    const orderA = await request(app)
+      .post('/api/subscriptions/create-order')
+      .set('Authorization', `Bearer ${gymAToken}`)
+      .send({ planId: monthlyPlanId });
+    expect(orderA.status).toBe(201);
+
+    const verifyA = await request(app)
+      .post('/api/subscriptions/verify')
+      .set('Authorization', `Bearer ${gymAToken}`)
+      .send({ subscriptionId: orderA.body.data.subscriptionId, mockConfirm: true });
+    expect(verifyA.status).toBe(200);
+    expect(verifyA.body.data.status).toBe('active');
 
     const resB = await request(app).post('/api/auth/register').send({
       gymName: 'Beta Athletics',
@@ -99,7 +156,31 @@ describe('Manage Your Gym — Multi-Tenant API Integration Suite', () => {
     );
   });
 
-  it('prevents duplicate transactionReference and supports refunds', async () => {
+  it('prevents duplicate transactionReference, enforces idempotencyKey, and supports refunds', async () => {
+    const idemp1 = await request(app)
+      .post('/api/payments')
+      .set('Authorization', `Bearer ${gymAToken}`)
+      .send({
+        memberId: gymAMemberId,
+        amount: 100,
+        paymentMethod: 'cash',
+        idempotencyKey: 'idemp-test-001',
+      });
+    expect(idemp1.status).toBe(201);
+
+    // Repeating same idempotencyKey must NOT create a second payment
+    const idemp2 = await request(app)
+      .post('/api/payments')
+      .set('Authorization', `Bearer ${gymAToken}`)
+      .send({
+        memberId: gymAMemberId,
+        amount: 100,
+        paymentMethod: 'cash',
+        idempotencyKey: 'idemp-test-001',
+      });
+    expect(idemp2.status).toBe(200);
+    expect(idemp2.body.data._id).toBe(idemp1.body.data._id);
+
     const dupRes = await request(app)
       .post('/api/payments')
       .set('Authorization', `Bearer ${gymAToken}`)
@@ -124,7 +205,7 @@ describe('Manage Your Gym — Multi-Tenant API Integration Suite', () => {
     const paySummary = await request(app)
       .get('/api/payments/summary')
       .set('Authorization', `Bearer ${gymAToken}`);
-    expect(paySummary.body.data.monthlyCollections).toBe(400);
+    expect(paySummary.body.data.monthlyCollections).toBe(500);
     expect(paySummary.body.data.monthlyRefunds).toBe(100);
   });
 
@@ -234,5 +315,30 @@ describe('Manage Your Gym — Multi-Tenant API Integration Suite', () => {
       .set('Authorization', `Bearer ${gymAToken}`);
     expect(rest.status).toBe(200);
     expect(rest.body.data.isArchived).toBe(false);
+  });
+
+  it('persists public customization enquiries and restricts admin listing to platform admins', async () => {
+    const enqRes = await request(app).post('/api/platform-enquiries').send({
+      name: 'Karthik',
+      gymName: 'PowerZone Gym',
+      email: 'karthik@powerzone.test',
+      phone: '9876543210',
+      city: 'Chennai',
+      gymType: 'General Fitness Gym',
+      enquiryType: 'Custom Dashboard',
+      requirements: 'Need custom trainer commission reports and WhatsApp alerts.',
+      preferredContactMethod: 'WhatsApp',
+      consent: true,
+      source: 'homepage',
+    });
+    expect(enqRes.status).toBe(201);
+    expect(enqRes.body.data.status).toBe('NEW');
+    expect(enqRes.body.data.enquiryId).toMatch(/^ENQ-/);
+
+    // Regular gym owner is NOT a platform admin
+    const forbiddenList = await request(app)
+      .get('/api/platform-enquiries')
+      .set('Authorization', `Bearer ${gymAToken}`);
+    expect(forbiddenList.status).toBe(403);
   });
 });

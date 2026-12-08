@@ -52,6 +52,10 @@ export interface IGym extends Document {
     webhookEndpointNote?: string;
   };
   subscriptionId?: mongoose.Types.ObjectId;
+  hasUsedTrial: boolean;
+  trialStartDate?: Date;
+  trialEndDate?: Date;
+  trialStatus: 'none' | 'trial' | 'expired' | 'converted';
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -136,6 +140,14 @@ const gymSchema = new Schema<IGym>(
       webhookEndpointNote: { type: String, default: '' },
     },
     subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription' },
+    hasUsedTrial: { type: Boolean, default: false },
+    trialStartDate: { type: Date },
+    trialEndDate: { type: Date },
+    trialStatus: {
+      type: String,
+      enum: ['none', 'trial', 'expired', 'converted'],
+      default: 'none',
+    },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

@@ -10,6 +10,7 @@ import { api, getErrorMessage } from '@/lib/api';
 export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const { setSession } = useAuth();
   const { toast } = useToast();
@@ -20,9 +21,14 @@ export function LoginPage() {
     setLoading(true);
     try {
       const res = await api.post('/auth/login', { email, password });
-      setSession(res.data.data.user, res.data.data.gym);
+      const { user, gym, subscription } = res.data.data;
+      setSession(user, gym, subscription);
       toast({ type: 'success', title: 'Welcome back!' });
-      navigate('/dashboard');
+      if (subscription && !subscription.hasActiveSubscription) {
+        navigate('/dashboard/subscription');
+      } else {
+        navigate('/dashboard');
+      }
     } catch (err) {
       toast({ type: 'error', title: 'Sign in failed', description: getErrorMessage(err) });
     } finally {
@@ -64,7 +70,16 @@ export function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
           />
 
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between">
+            <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-slate-300 text-brand-600"
+              />
+              Remember me
+            </label>
             <Link to="/forgot-password" className="text-xs font-medium text-brand-600 hover:underline">
               Forgot password?
             </Link>
@@ -77,7 +92,7 @@ export function LoginPage() {
 
         <p className="mt-6 text-center text-xs text-slate-500">
           Setting up a new gym?{' '}
-          <Link to="/register" className="font-semibold text-brand-600 hover:underline">
+          <Link to="/signup" className="font-semibold text-brand-600 hover:underline">
             Register your gym
           </Link>
         </p>

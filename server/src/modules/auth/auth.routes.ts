@@ -13,6 +13,7 @@ import { Role } from '../../models/Role';
 import { User } from '../../models/User';
 import { recordAudit } from '../../services/audit.service';
 import { provisionGymDefaults } from '../../services/bootstrap.service';
+import { getEffectiveSubscriptionState, initializeFreeTrialForGym } from '../../services/trial.service';
 import { AppError } from '../../utils/AppError';
 import { sendSuccess } from '../../utils/apiResponse';
 import { asyncHandler } from '../../utils/asyncHandler';
@@ -68,6 +69,7 @@ const registerGymSchema = z.object({
   password: z.string().min(8).max(128),
   city: z.string().max(80).optional(),
   address: z.string().max(250).optional(),
+  country: z.string().max(80).default('India'),
   currency: z.string().min(3).max(5).default('INR'),
   currencySymbol: z.string().min(1).max(5).default('₹'),
   timezone: z.string().default('Asia/Kolkata'),
@@ -93,6 +95,7 @@ router.post(
       phone: body.phone,
       city: body.city,
       address: body.address,
+      country: body.country,
       currency: body.currency,
       currencySymbol: body.currencySymbol,
       timezone: body.timezone,
@@ -142,8 +145,9 @@ router.post(
     ];
     await user.save();
 
-    // Remove unused placeholder variable warning
-    void refreshToken;
+    // Automatically initialize 14-day free trial on the backend
+    await initializeFreeTrialForGym(gym, user._id as never);
+    const subscription = await getEffectiveSubscriptionState(gym._id as never);
 
     setAuthCookies(res, accessToken, finalRefresh);
 
@@ -156,7 +160,7 @@ router.post(
       module: 'auth',
       entityType: 'Gym',
       entityId: gym._id.toString(),
-      description: `Registered gym "${gym.name}" with owner account ${user.email}`,
+      description: `Registered gym "${gym.name}" with 14-day free trial for ${user.email}`,
       ipAddress: req.ip,
     });
 
@@ -174,9 +178,10 @@ router.post(
           branchId: defaultBranchId,
         },
         gym,
+        subscription,
         accessToken,
       },
-      'Gym registered successfully',
+      'Gym registered successfully with 14-day free trial',
       201
     );
   })
@@ -258,6 +263,8 @@ router.post(
       ipAddress: req.ip,
     });
 
+    const subscription = await getEffectiveSubscriptionState(user.gymId);
+
     return sendSuccess(res, {
       user: {
         id: user._id,
@@ -271,6 +278,7 @@ router.post(
         branchId: user.branchId,
       },
       gym,
+      subscription,
       accessToken,
     }, 'Login successful');
   })
@@ -363,7 +371,10 @@ router.get(
   '/me',
   authenticate,
   asyncHandler(async (req: Request, res: Response) => {
-    const branches = await Branch.find({ gymId: req.auth!.gymId, isActive: true });
+    const [branches, subscription] = await Promise.all([
+      Branch.find({ gymId: req.auth!.gymId, isActive: true }),
+      getEffectiveSubscriptionState(req.auth!.gymId),
+    ]);
     return sendSuccess(res, {
       user: {
         id: req.auth!.userId,
@@ -377,6 +388,7 @@ router.get(
       },
       gym: req.gym,
       branches,
+      subscription,
     });
   })
 );

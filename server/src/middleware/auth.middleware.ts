@@ -5,6 +5,7 @@ import { ALL_PERMISSION_KEYS } from '../config/permissions';
 import { Gym } from '../models/Gym';
 import { Role } from '../models/Role';
 import { User } from '../models/User';
+import { getEffectiveSubscriptionState } from '../services/trial.service';
 import { AppError } from '../utils/AppError';
 import { asyncHandler } from '../utils/asyncHandler';
 
@@ -94,3 +95,24 @@ export function requirePermission(...required: string[]) {
     next();
   };
 }
+
+export const requireActiveSubscription = asyncHandler(
+  async (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.auth) {
+      throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
+    }
+
+    const state = await getEffectiveSubscriptionState(req.auth.gymId);
+    if (!state.hasActiveSubscription) {
+      throw new AppError(
+        state.isExpired
+          ? 'Your free trial or subscription has ended. Choose a subscription plan to continue managing your gym.'
+          : 'Active SaaS subscription required. Please subscribe or renew your plan to access gym operations.',
+        402,
+        state.isExpired ? 'TRIAL_OR_SUBSCRIPTION_EXPIRED' : 'SUBSCRIPTION_REQUIRED'
+      );
+    }
+
+    next();
+  }
+);

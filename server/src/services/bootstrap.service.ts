@@ -5,6 +5,81 @@ import { MembershipPlan } from '../models/MembershipPlan';
 import { Permission } from '../models/Permission';
 import { Role } from '../models/Role';
 import { Subscription } from '../models/Subscription';
+import { SubscriptionPlan } from '../models/SubscriptionPlan';
+
+export async function ensureSubscriptionPlansSeeded(): Promise<void> {
+  const plans = [
+    {
+      name: 'Monthly',
+      slug: 'monthly',
+      price: 1000,
+      durationInMonths: 1,
+      equivalentMonthlyPrice: 1000,
+      billingLabel: 'Per month',
+      description: 'Flexible month-to-month access to the complete Manage Your Gym platform.',
+      features: [
+        'Full gym admin dashboard',
+        'Member management & QR ID cards',
+        'Membership plans & renewals',
+        'Attendance tracking & check-in desk',
+        'Payment & outstanding dues management',
+        'Revenue & expense tracking',
+        'Staff & trainer role-based access',
+        'Notifications & WhatsApp templates',
+        'Reports, PDF receipts & Excel exports',
+        'Customer support',
+      ],
+      active: true,
+      sortOrder: 1,
+    },
+    {
+      name: 'Six Months',
+      slug: 'six_months',
+      price: 5000,
+      durationInMonths: 6,
+      equivalentMonthlyPrice: 833,
+      billingLabel: 'Every 6 months (billed upfront)',
+      badge: 'Popular',
+      description: 'Save 17% compared to monthly billing with six months of uninterrupted access.',
+      features: [
+        'Everything in Monthly',
+        'Six months of platform access',
+        'All core management modules',
+        'Business analytics & 14 reports',
+        'Priority support',
+      ],
+      active: true,
+      sortOrder: 2,
+    },
+    {
+      name: 'Yearly',
+      slug: 'yearly',
+      price: 10000,
+      durationInMonths: 12,
+      equivalentMonthlyPrice: 833,
+      billingLabel: 'Annually (billed upfront)',
+      badge: 'Best Value',
+      description: 'Long-term value for growing gyms with 2 months free compared to monthly billing.',
+      features: [
+        'Everything in Monthly',
+        'Twelve months of platform access',
+        'All core management modules',
+        'Business analytics & 14 reports',
+        'Priority support',
+      ],
+      active: true,
+      sortOrder: 3,
+    },
+  ];
+
+  for (const plan of plans) {
+    await SubscriptionPlan.updateOne(
+      { slug: plan.slug },
+      { $setOnInsert: plan },
+      { upsert: true }
+    );
+  }
+}
 
 export async function ensurePermissionsSeeded(): Promise<void> {
   const ops = ALL_PERMISSIONS.map((perm) => ({
@@ -28,6 +103,7 @@ export async function provisionGymDefaults(
   subscriptionId: mongoose.Types.ObjectId;
 }> {
   await ensurePermissionsSeeded();
+  await ensureSubscriptionPlansSeeded();
 
   // 1. Default roles
   const rolesToInsert = DEFAULT_ROLES.map((r) => ({

@@ -7,11 +7,13 @@ import { getNextSequence } from '../models/Counter';
 import { Enquiry } from '../models/Enquiry';
 import { Expense } from '../models/Expense';
 import { Gym } from '../models/Gym';
+import { GymSubscription } from '../models/GymSubscription';
 import { Member } from '../models/Member';
 import { Membership } from '../models/Membership';
 import { MembershipPlan } from '../models/MembershipPlan';
 import { Payment } from '../models/Payment';
 import { Role } from '../models/Role';
+import { SubscriptionPlan } from '../models/SubscriptionPlan';
 import { Trainer } from '../models/Trainer';
 import { User } from '../models/User';
 import { WorkoutPlan } from '../models/WorkoutPlan';
@@ -51,6 +53,29 @@ async function seedDemo() {
   );
   gymA.subscriptionId = subscriptionId;
   await gymA.save();
+
+  const yearlyPlan = await SubscriptionPlan.findOne({ slug: 'yearly' });
+  if (yearlyPlan) {
+    await GymSubscription.create({
+      gymId: gymA._id,
+      planId: yearlyPlan._id,
+      planSnapshot: {
+        name: yearlyPlan.name,
+        slug: yearlyPlan.slug,
+        price: yearlyPlan.price,
+        durationInMonths: yearlyPlan.durationInMonths,
+      },
+      amount: yearlyPlan.price,
+      taxAmount: 0,
+      totalAmount: yearlyPlan.price,
+      startDate: new Date(),
+      endDate: dayjs().add(12, 'month').toDate(),
+      status: 'active',
+      paymentStatus: 'paid',
+      paymentMode: 'system',
+      transactionId: 'DEMO-SEED-YEARLY',
+    });
+  }
 
   const passHash = await bcrypt.hash('Password@123', 10);
   const ownerA = await User.create({

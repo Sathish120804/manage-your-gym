@@ -29,6 +29,13 @@ const envSchema = z.object({
   WHATSAPP_API_URL: z.string().optional().default(''),
   WHATSAPP_ACCESS_TOKEN: z.string().optional().default(''),
   WHATSAPP_PHONE_NUMBER_ID: z.string().optional().default(''),
+  RAZORPAY_KEY_ID: z.string().optional().default(''),
+  RAZORPAY_KEY_SECRET: z.string().optional().default(''),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(''),
+  PLATFORM_ADMIN_EMAILS: z
+    .string()
+    .optional()
+    .default('sathisharunachalam1208@gmail.com'),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -63,14 +63,38 @@ export interface GymProfile {
   };
 }
 
+export interface SubscriptionSummary {
+  hasActiveSubscription: boolean;
+  isPaidActive?: boolean;
+  isTrial?: boolean;
+  isExpired?: boolean;
+  status?: 'trial' | 'active' | 'expired' | 'pending' | 'cancelled' | 'suspended';
+  trialStartDate?: string;
+  trialEndDate?: string;
+  hasUsedTrial?: boolean;
+  daysRemaining?: number;
+  expiringSoon?: boolean;
+  activeSubscription?: {
+    _id: string;
+    planSnapshot: { name: string; slug: string; price: number; durationInMonths: number };
+    startDate?: string;
+    endDate?: string;
+    trialStartDate?: string;
+    trialEndDate?: string;
+    status: string;
+    paymentStatus: string;
+  } | null;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   gym: GymProfile | null;
+  subscription: SubscriptionSummary | null;
   loading: boolean;
   hasPermission: (perm: string) => boolean;
   hasAnyPermission: (...perms: string[]) => boolean;
   refreshAuth: () => Promise<void>;
-  setSession: (user: AuthUser, gym: GymProfile) => void;
+  setSession: (user: AuthUser, gym: GymProfile, subscription?: SubscriptionSummary) => void;
   logout: () => Promise<void>;
 }
 
@@ -79,6 +103,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [gym, setGym] = useState<GymProfile | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   const refreshAuth = useCallback(async () => {
@@ -86,9 +111,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await api.get('/auth/me');
       setUser(res.data.data.user);
       setGym(res.data.data.gym);
+      setSubscription(res.data.data.subscription || { hasActiveSubscription: false });
     } catch {
       setUser(null);
       setGym(null);
+      setSubscription(null);
     } finally {
       setLoading(false);
     }
@@ -98,11 +125,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshAuth();
   }, [refreshAuth]);
 
-  const setSession = useCallback((nextUser: AuthUser, nextGym: GymProfile) => {
-    setUser(nextUser);
-    setGym(nextGym);
-    setLoading(false);
-  }, []);
+  const setSession = useCallback(
+    (nextUser: AuthUser, nextGym: GymProfile, nextSub?: SubscriptionSummary) => {
+      setUser(nextUser);
+      setGym(nextGym);
+      if (nextSub) setSubscription(nextSub);
+      setLoading(false);
+    },
+    []
+  );
 
   const logout = useCallback(async () => {
     try {
@@ -110,6 +141,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setUser(null);
       setGym(null);
+      setSubscription(null);
     }
   }, []);
 
@@ -136,6 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         gym,
+        subscription,
         loading,
         hasPermission,
         hasAnyPermission,

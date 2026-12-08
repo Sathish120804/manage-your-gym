@@ -63,6 +63,9 @@ const notificationSchema = new Schema<INotification>(
 );
 
 notificationSchema.index({ gymId: 1, isRead: 1, createdAt: -1 });
-notificationSchema.index({ gymId: 1, dedupeKey: 1 }, { unique: true, sparse: true });
+notificationSchema.index(
+  { gymId: 1, dedupeKey: 1 },
+  { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } } }
+);
 
 export const Notification = mongoose.model<INotification>('Notification', notificationSchema);
